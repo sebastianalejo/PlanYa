@@ -1,13 +1,11 @@
 package com.example.planya.data.remote.dto
 
-// US-12: JSON de POST /reportes (backend/reports.py). Los nombres siguen docs/equipo/CONTRATO-REPORTES.md.
 data class CreateReportDto(
     val requestId: String,
     val targetType: String,
     val planId: String,
     val reason: String,
     val description: String,
-    /** Solo MESSAGE: cursor del chat «<ms>#<uuid>». */
     val messageId: String? = null
 )
 

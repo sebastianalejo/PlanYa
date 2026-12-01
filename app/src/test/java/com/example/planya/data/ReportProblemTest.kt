@@ -27,7 +27,6 @@ import retrofit2.HttpException
 import retrofit2.Response
 import java.io.IOException
 
-/** US-12: reglas del formulario, contrato con POST /reportes y manejo de errores. */
 class ReportProblemTest {
     private val plan = "8b3c2f4e-1d2a-4c55-9d3e-5f6a7b8c9d0e"
     private val message = "1f2e3d4c-5b6a-4987-8a7b-6c5d4e3f2a1b"
@@ -40,7 +39,7 @@ class ReportProblemTest {
 
     @Test fun `description is counted like the server and validated between 10 and 500`() {
         assertEquals(10, reportTextLength("  Diez letra  "))
-        assertEquals(10, reportTextLength("😀😀😀😀😀😀😀😀😀😀"))  // cada emoji cuenta 1, como en Python
+        assertEquals(10, reportTextLength("😀😀😀😀😀😀😀😀😀😀"))
         assertNotNull(reportDescriptionError(""))
         assertNotNull(reportDescriptionError("   corto   "))
         assertNull(reportDescriptionError("Diez letra"))
@@ -54,7 +53,7 @@ class ReportProblemTest {
         assertFalse(empty.hasDraft)
         assertEquals("Elige un motivo", empty.reasonError)
         val draft = empty.copy(description = "Algo pasó")
-        assertTrue(draft.hasDraft)  // pedirá confirmar antes de descartar
+        assertTrue(draft.hasDraft)
         assertFalse(draft.isValid)
         val ready = draft.copy(reason = ReportReason.SAFETY, description = "Algo pasó en el encuentro")
         assertTrue(ready.isValid)
@@ -64,7 +63,7 @@ class ReportProblemTest {
         var counter = 0
         val keys = ReportRequestKeys { "id-${++counter}" }
         val first = keys.idFor(ReportReason.SPAM, "Publicidad repetida")
-        assertEquals(first, keys.idFor(ReportReason.SPAM, "  Publicidad repetida "))  // reintento: mismo reporte
+        assertEquals(first, keys.idFor(ReportReason.SPAM, "  Publicidad repetida "))
         val changed = keys.idFor(ReportReason.OTHER, "Publicidad repetida")
         assertNotEquals(first, changed)
         keys.reset()
@@ -81,7 +80,7 @@ class ReportProblemTest {
     @Test fun `mapper rejects incomplete or unknown values instead of inventing data`() {
         val receipt = dto().toReceipt()!!
         assertEquals(ReportStatus.RECIBIDO, receipt.status)
-        assertEquals("0C9B", receipt.shortCode)  // mismo código corto que «Mis reportes»
+        assertEquals("0C9B", receipt.shortCode)
         assertNull(dto().copy(status = "ABIERTO").toReceipt())
         assertNull(dto().copy(reason = null).toReceipt())
         assertNull(dto().copy(reason = "OFENSA").toReceipt())
@@ -96,7 +95,6 @@ class ReportProblemTest {
         assertTrue(reportProblemFailure(409, """{"code":"REQUEST_CONFLICT"}""") is ReportConflictException)
         assertEquals("NOT_MEMBER", (reportProblemFailure(403, """{"error":"No","code":"NOT_MEMBER"}""") as ReportRejectedException).code)
         assertTrue(reportProblemFailure(410, """{"code":"CHAT_CLOSED"}""") is ReportRejectedException)
-        // 404 de API Gateway sin código: la ruta no está desplegada.
         val undeployed = reportProblemFailure(404, """{"message":"Not Found"}""")
         assertFalse(undeployed is ReportRejectedException)
         assertTrue(undeployed.message!!.contains("POST /reportes"))

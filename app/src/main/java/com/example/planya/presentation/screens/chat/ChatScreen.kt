@@ -46,10 +46,6 @@ import java.util.Locale
 
 private val peruLocale: Locale = Locale.forLanguageTag("es-PE")
 
-/**
- * Chat temporal del plan (US-08). Solo muestra datos devueltos por PlanYaApi.
- * Se actualiza al abrir, al volver a la app, después de enviar y con el botón Actualizar.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
@@ -65,7 +61,6 @@ fun ChatScreen(
     onLoadOlder: () -> Unit,
     onBack: () -> Unit,
     nowMillis: () -> Long = { System.currentTimeMillis() },
-    /** US-12: abre «Reportar un problema» para un mensaje ajeno. Null oculta la opción. */
     onReportMessage: ((ChatMessage) -> Unit)? = null
 ) {
     var now by remember { mutableLongStateOf(nowMillis()) }
@@ -87,7 +82,6 @@ fun ChatScreen(
     }
     val secondsLeft = state.secondsLeft(now)
     val closedLocally = secondsLeft != null && secondsLeft <= 0
-    // Al llegar el cierre se consulta al servidor, que es quien bloquea definitivamente.
     LaunchedEffect(closedLocally) { if (closedLocally) latestRefresh() }
     val title = state.planTitle ?: fallbackTitle
 
@@ -157,13 +151,11 @@ private fun MessageList(
 ) {
     val listState = rememberLazyListState()
     val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT, peruLocale) }
-    // Al enviar, mostrar siempre el mensaje nuevo; al recibir, solo si la persona ya estaba abajo.
     val lastOutgoing = state.outgoing.lastOrNull()?.clientMessageId
     LaunchedEffect(lastOutgoing) { if (lastOutgoing != null) listState.animateScrollToItem(0) }
     val newestConfirmed = state.messages.lastOrNull()?.id
     LaunchedEffect(newestConfirmed) { if (listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0) }
 
-    // reverseLayout: el elemento 0 queda abajo, como en cualquier chat.
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         state = listState,
@@ -202,7 +194,6 @@ private fun MessageList(
     }
 }
 
-/** Menú de un mensaje ajeno. Reportar no borra el mensaje ni avisa a quien lo escribió. */
 @Composable
 private fun MessageMenu(onReport: () -> Unit) {
     var open by remember { mutableStateOf(false) }

@@ -19,12 +19,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/**
- * Chat temporal de un plan (US-08).
- *
- * La actualización es manual (al abrir, al volver, al enviar y con el botón Actualizar):
- * no se presenta como tiempo real. El servidor decide quién puede leer/escribir y hasta cuándo.
- */
 class ChatViewModel(
     private val planId: String,
     private val userId: String,
@@ -41,10 +35,6 @@ class ChatViewModel(
     private val sending = mutableMapOf<String, Job>()
     private var accessClosed = false
 
-    /**
-     * Último mensaje obtenido por consulta. Los mensajes confirmados al enviar no lo mueven,
-     * para no saltarse mensajes de otras personas que llegaron antes que el nuestro.
-     */
     private var syncCursor: String? = null
 
     init { refresh() }
@@ -54,7 +44,6 @@ class ChatViewModel(
         _state.update { it.copy(draft = limited) }
     }
 
-    /** Carga inicial o mensajes nuevos desde la última consulta. */
     fun refresh() {
         val current = _state.value
         if (loadJob?.isActive == true || accessClosed) return
@@ -90,7 +79,6 @@ class ChatViewModel(
         }
     }
 
-    /** Envía el borrador. El texto pasa a una burbuja "Enviando…"; nunca se anuncia éxito antes de la confirmación. */
     fun send() {
         val current = _state.value
         val text = current.draft.trim()
@@ -102,7 +90,6 @@ class ChatViewModel(
         deliver(outgoing.clientMessageId)
     }
 
-    /** Reintenta con el mismo clientMessageId: el servidor no guarda el mensaje dos veces. */
     fun retry(clientMessageId: String) {
         if (!_state.value.canWrite || accessClosed) return
         if (_state.value.secondsLeft(clock())?.let { it <= 0 } == true) { refresh(); return }
@@ -112,7 +99,6 @@ class ChatViewModel(
         deliver(clientMessageId)
     }
 
-    /** Quita un envío fallido de la pantalla (no se borró nada en el servidor). */
     fun discard(clientMessageId: String) {
         if (sending[clientMessageId]?.isActive == true) return
         _state.update { state -> state.copy(outgoing = state.outgoing.filterNot { it.clientMessageId == clientMessageId }) }
@@ -132,7 +118,7 @@ class ChatViewModel(
                 _state.update { state -> state.copy(
                     messages = mergeChatMessages(state.messages, listOf(confirmed)),
                     outgoing = state.outgoing.filterNot { it.clientMessageId == clientMessageId }) }
-                refresh() // trae también lo que escribieron los demás
+                refresh()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 fail(failure) { message -> copy(outgoing = outgoing.map {
@@ -167,7 +153,6 @@ class ChatViewModel(
         return outgoing.filterNot { it.clientMessageId in confirmed }
     }
 
-    /** Errores comunes: bloqueo del servidor y sesión vencida cierran el acceso; lo demás se muestra. */
     private fun fail(failure: Exception, otherwise: ChatUiState.(String) -> ChatUiState) {
         when (failure) {
             is ChatBlockedException -> {
@@ -175,7 +160,6 @@ class ChatViewModel(
                 loadJob?.cancel()
                 sending.values.toList().forEach { it.cancel() }
                 olderJob?.cancel()
-                // El acceso se cierra también en la app: no se conserva el historial en pantalla.
                 _state.update { it.copy(blocked = failure.reason, blockedMessage = failure.message,
                     messages = emptyList(), outgoing = emptyList(), draft = "", olderKey = null,
                     loading = false, refreshing = false, loadingOlder = false) }

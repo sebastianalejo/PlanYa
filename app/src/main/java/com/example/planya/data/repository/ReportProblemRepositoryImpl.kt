@@ -18,7 +18,6 @@ import retrofit2.HttpException
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
-/** Convierte una respuesta de error de POST /reportes en una excepción con un mensaje claro. */
 fun reportProblemFailure(status: Int, body: String?): Exception {
     val json = runCatching { Gson().fromJson(body, JsonObject::class.java) }.getOrNull()
     val server = runCatching { json?.get("error")?.asString }.getOrNull()
@@ -28,17 +27,12 @@ fun reportProblemFailure(status: Int, body: String?): Exception {
         status == 400 -> IllegalArgumentException(server ?: "Revisa el motivo y la descripción.")
         status == 409 -> ReportConflictException(server ?: "Ese envío ya se usó con otro contenido. Vuelve a enviar.")
         status in listOf(403, 404, 410) && code != null -> ReportRejectedException(code, server ?: "Ese contenido ya no se puede reportar.")
-        // 404 de API Gateway sin código: la ruta todavía no está desplegada.
         status == 404 -> IllegalStateException("Los reportes todavía no están disponibles en AWS. Comprueba que la ruta POST /reportes esté desplegada.")
         status in 500..599 -> IllegalStateException("AWS devolvió un error (HTTP $status). Comprueba que el laboratorio esté activo y vuelve a intentarlo.")
         else -> IllegalStateException(server ?: "No se pudo enviar el reporte (HTTP $status).")
     }
 }
 
-/**
- * @param userId cuenta dueña de la pantalla.
- * @param token devuelve el ID token de la sesión actual; debe fallar si cambió el usuario.
- */
 class ReportProblemRepositoryImpl(
     private val api: ReportProblemApi,
     private val userId: String,
@@ -63,7 +57,6 @@ class ReportProblemRepositoryImpl(
             throw ReportNetworkException("No hubo respuesta del servidor. Tu borrador se conserva; reintenta y, si ya se había guardado, recuperaremos el mismo reporte.")
         }
         val receipt = response.data?.toReceipt()
-        // Solo se confirma con un recibo verificable del servidor.
         check(response.success == true && receipt != null) { response.error ?: "El servidor no confirmó el reporte." }
         check(receipt.planId == target.planId && receipt.targetType == target.type) { "La confirmación no corresponde a este contenido." }
         return receipt

@@ -6,7 +6,6 @@ import retrofit2.http.Body
 import retrofit2.http.Header
 import retrofit2.http.POST
 
-/** US-12. Ruta protegida con el autorizador JWT (ver backend/reports.py). */
 interface ReportProblemApi {
     @POST("reportes")
     suspend fun create(@Header("Authorization") token: String, @Body body: CreateReportDto): CreateReportResponseDto

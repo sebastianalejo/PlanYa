@@ -9,10 +9,6 @@ class GetChatMessagesUseCase(private val repository: ChatRepository) {
 
     suspend fun older(planId: String, cursor: String): ChatPage = repository.older(planId, cursor)
 
-    /**
-     * Trae los mensajes nuevos posteriores a [cursor], encadenando como máximo [maxPages]
-     * páginas. Si aún quedan más, el resultado conserva newerKey para continuar después.
-     */
     suspend fun newer(planId: String, cursor: String, maxPages: Int = 5): ChatPage {
         var page = repository.newer(planId, cursor)
         var collected = page.messages

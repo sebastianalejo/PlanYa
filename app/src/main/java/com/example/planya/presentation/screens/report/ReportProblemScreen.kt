@@ -41,10 +41,6 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * US-12 «Reportar un problema». Pantalla compartida por «Reportar plan» (Detalle) y
- * «Reportar mensaje» (Chat). Solo muestra éxito con el recibo confirmado por el servidor.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportProblemScreen(
@@ -136,7 +132,6 @@ private fun FormContent(state: ReportProblemUiState, onReason: (ReportReason) ->
         Modifier.widthIn(max = 680.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Referencia del contenido reportado (recibida desde la navegación y validada en el servidor).
         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, OutlineSoft)) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,

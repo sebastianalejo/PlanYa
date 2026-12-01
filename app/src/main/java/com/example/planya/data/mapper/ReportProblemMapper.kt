@@ -6,7 +6,6 @@ import com.example.planya.domain.model.ReportReceipt
 import com.example.planya.domain.model.ReportStatus
 import com.example.planya.domain.model.ReportTargetType
 
-/** Null si falta un dato obligatorio o llega un valor desconocido: no se completa con datos inventados. */
 fun ReportReceiptDto.toReceipt(): ReportReceipt? {
     return ReportReceipt(
         id = id?.takeIf { it.isNotBlank() } ?: return null,

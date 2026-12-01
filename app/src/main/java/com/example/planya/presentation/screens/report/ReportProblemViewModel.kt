@@ -26,13 +26,9 @@ data class ReportProblemUiState(
     val reason: ReportReason? = null,
     val description: String = "",
     val sending: Boolean = false,
-    /** Se activa al intentar enviar: recién ahí se marcan los campos incompletos. */
     val showErrors: Boolean = false,
-    /** Error del envío; el borrador se conserva. */
     val error: String? = null,
-    /** Sin respuesta del servidor: el reporte pudo guardarse; reintentar recupera el mismo. */
     val uncertain: Boolean = false,
-    /** El servidor rechazó el contenido (ajeno, cerrado o ya no disponible). */
     val rejected: Boolean = false,
     val receipt: ReportReceipt? = null,
     val requiresLogin: Boolean = false
@@ -43,10 +39,6 @@ data class ReportProblemUiState(
     val hasDraft: Boolean get() = receipt == null && (reason != null || description.isNotBlank())
 }
 
-/**
- * Clave de idempotencia del envío: el mismo motivo y texto reutilizan el requestId (un reintento
- * recupera el mismo reporte); si el contenido cambia, se genera uno nuevo.
- */
 class ReportRequestKeys(private val newRequestId: () -> String) {
     private var fingerprint: String? = null
     private var requestId: String? = null
@@ -65,10 +57,6 @@ class ReportRequestKeys(private val newRequestId: () -> String) {
     }
 }
 
-/**
- * US-12. Un mismo contenido conserva su requestId: si la respuesta se pierde y se reintenta, el
- * servidor devuelve el mismo reporte. Si el contenido cambia, es un intento nuevo con otro requestId.
- */
 class ReportProblemViewModel(
     target: ReportTarget,
     private val sendReport: SendReportUseCase,
@@ -86,13 +74,12 @@ class ReportProblemViewModel(
 
     fun description(text: String) {
         if (_state.value.sending || _state.value.receipt != null) return
-        // Se deja escribir un poco más del límite para poder corregir; el aviso indica el máximo.
         _state.update { it.copy(description = text.take(REPORT_MAX_TEXT + 100), error = null, rejected = false) }
     }
 
     fun send() {
         val current = _state.value
-        if (current.sending || current.receipt != null) return  // bloquea el doble envío
+        if (current.sending || current.receipt != null) return
         if (!current.isValid) {
             _state.update { it.copy(showErrors = true) }
             return
@@ -111,7 +98,6 @@ class ReportProblemViewModel(
                 _state.update { it.copy(sending = false, requiresLogin = true,
                     error = "Tu sesión venció. Vuelve a ingresar; tu borrador se conserva.") }
             } catch (failure: ReportNetworkException) {
-                // Se conserva el mismo requestId: reintentar no crea un segundo reporte.
                 _state.update { it.copy(sending = false, uncertain = true, error = failure.message) }
             } catch (failure: ReportConflictException) {
                 requestKeys.reset()

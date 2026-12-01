@@ -1,9 +1,3 @@
-"""Pruebas de US-12 (reportar un problema y moderación) sin credenciales ni llamadas a AWS.
-
-Las tablas en memoria imitan GetItem, PutItem condicional y Query sobre el índice disperso
-GSI_ReportsByStatus. La hora se inyecta (now); no se cambia el reloj del equipo.
-"""
-
 import copy
 import importlib.util
 import json
@@ -33,8 +27,6 @@ class AwsError(Exception):
 
 
 class FakePlans:
-    """PlanYaPlanes (clave id) con el índice disperso GSI_ReportsByStatus (status + reportSortKey)."""
-
     def __init__(self, *items):
         self.items = {item["id"]: copy.deepcopy(item) for item in items}
         self.index_exists = True
@@ -83,8 +75,6 @@ class FakePlans:
 
 
 class FakeMessages:
-    """PlanYaMensajes (planId + sk): mensajes del chat y cursores de moderación."""
-
     def __init__(self):
         self.items = {}
 
@@ -162,7 +152,6 @@ class ReportTests(unittest.TestCase):
     def moderate(self, report_id, body, sub=MOD, groups="[PlanYaModeradores]", now=NOW):
         return self.call(event("PATCH /moderacion/reportes/{id}", sub, body=body, path_id=report_id, groups=groups), now)
 
-    # CA 12 01: envío válido persiste un reporte RECIBIDO con identificador.
     def test_valid_plan_report_is_persisted_as_received(self):
         before = copy.deepcopy(self.plans.items[PLAN])
         status, body = self.create(plan_body(reporterId=HOST, status="RESUELTO", revision=7, description="  Revisen el contenido de este plan.  "),
@@ -174,15 +163,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((data["targetType"], data["planTitle"]), ("PLAN", "Café por Miraflores"))
         self.assertEqual(data["description"], "Revisen el contenido de este plan.")
         stored = self.plans.reports()[0]
-        self.assertEqual(stored["reporterId"], STRANGER)  # del token, no del cuerpo
+        self.assertEqual(stored["reporterId"], STRANGER)
         self.assertEqual(stored["reportedUserId"], HOST)
-        self.assertEqual(stored["reportSortKey"], f"{NOW:010d}#{data['id']}")  # contrato con US-13
+        self.assertEqual(stored["reportSortKey"], f"{NOW:010d}#{data['id']}")
         self.assertNotIn("reporterId", data)
         self.assertNotIn("payloadHash", data)
-        # CA 12 08: reportar no cancela ni modifica el plan.
         self.assertEqual(self.plans.items[PLAN], before)
 
-    # CA 12 02: validación del formulario sin crear reportes.
     def test_form_validation_creates_nothing(self):
         cases = [plan_body(reason=None), plan_body(reason="OFENSA"), plan_body(description="corto"),
                  plan_body(description="     nueve car     "), plan_body(description="x" * 501),
@@ -196,14 +183,14 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.create(plan_body(description="Diez letra"), sub=STRANGER)[0], 201)
 
     def test_plan_access_rules(self):
-        self.assertEqual(self.create(plan_body(), sub=HOST)[0], 400)  # su propio plan
+        self.assertEqual(self.create(plan_body(), sub=HOST)[0], 400)
         self.assertEqual(self.create(plan_body(planId=str(uuid.uuid4())), sub=STRANGER)[1]["code"], "PLAN_NOT_FOUND")
         self.plans.items[PLAN]["status"] = "CANCELLED"
-        self.assertEqual(self.create(plan_body(), sub=STRANGER)[0], 404)  # cancelado y ajeno: no visible
-        self.assertEqual(self.create(plan_body(), sub=GUEST)[0], 201)  # participante sí puede
+        self.assertEqual(self.create(plan_body(), sub=STRANGER)[0], 404)
+        self.assertEqual(self.create(plan_body(), sub=GUEST)[0], 201)
         self.plans.items[PLAN].pop("status")
         self.plans.items[PLAN].pop("expiresAt")
-        self.assertEqual(self.create(plan_body(), sub=STRANGER)[0], 201)  # plan público sin horario
+        self.assertEqual(self.create(plan_body(), sub=STRANGER)[0], 201)
         self.plans.items["perfil#x"] = {"id": "perfil#x", "entityType": "PROFILE"}
         self.assertEqual(self.create(plan_body(planId=str(uuid.uuid4())), sub=STRANGER)[0], 404)
 
@@ -213,21 +200,20 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((body["data"]["targetType"], body["data"]["messageId"]), ("MESSAGE", MSG_CURSOR))
         stored = self.plans.reports()[0]
         self.assertEqual(stored["reportedUserId"], HOST)
-        self.assertNotIn("Texto privado del chat", json.dumps(stored, default=str))  # sin copia del chat
+        self.assertNotIn("Texto privado del chat", json.dumps(stored, default=str))
         self.assertNotIn("Texto privado del chat", json.dumps(body))
 
-    # CA 12 03: contexto manipulado o contenido inaccesible.
     def test_message_access_is_rechecked_by_the_server(self):
         self.assertEqual(self.create(message_body(), sub=STRANGER)[1]["code"], "NOT_MEMBER")
-        status, body = self.create(message_body(planId=OTHER_PLAN), sub=STRANGER)  # mensaje de otro plan
+        status, body = self.create(message_body(planId=OTHER_PLAN), sub=STRANGER)
         self.assertEqual((status, body["code"]), (404, "MESSAGE_NOT_FOUND"))
         self.assertNotIn("Texto privado", json.dumps(body))
         fake = f"{(NOW - 60) * 1000:013d}#{uuid.uuid4()}"
-        self.assertEqual(self.create(message_body(messageId=fake))[0], 404)  # cursor inventado
-        self.assertEqual(self.create(message_body(messageId=f"{(NOW - 60) * 1000:013d}#{OWN_MSG}"))[0], 404)  # id cruzado
+        self.assertEqual(self.create(message_body(messageId=fake))[0], 404)
+        self.assertEqual(self.create(message_body(messageId=f"{(NOW - 60) * 1000:013d}#{OWN_MSG}"))[0], 404)
         for bad in ("msg#1", MSG, "msg#" + MSG_CURSOR, None):
             self.assertEqual(self.create(message_body(messageId=bad))[0], 400, bad)
-        self.assertEqual(self.create(message_body(messageId=OWN_CURSOR))[0], 400)  # propio
+        self.assertEqual(self.create(message_body(messageId=OWN_CURSOR))[0], 400)
         self.messages.items[(PLAN, "msg#" + MSG_CURSOR)]["kind"] = "SYSTEM"
         self.assertEqual(self.create(message_body())[0], 404)
         self.messages.items[(PLAN, "msg#" + MSG_CURSOR)].pop("kind")
@@ -235,7 +221,6 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((status, body["code"]), (410, "CHAT_CLOSED"))
         self.assertEqual(self.plans.reports(), [])
 
-    # CA 12 04: reintento sin duplicar; otro contenido con la misma clave es conflicto.
     def test_retry_with_same_request_returns_same_report(self):
         body = message_body()
         first_status, first = self.create(body)
@@ -247,7 +232,6 @@ class ReportTests(unittest.TestCase):
         status, conflict = self.create({**body, "description": "Otro texto distinto para el mismo intento."})
         self.assertEqual((status, conflict["code"]), (409, "REQUEST_CONFLICT"))
         self.assertEqual(len(self.plans.reports()), 1)
-        # El mismo requestId de otra cuenta es otro intento independiente.
         self.plans.items[PLAN]["attendeeIds"].append(STRANGER)
         self.assertEqual(self.create(body, sub=STRANGER)[0], 201)
         self.assertEqual(len(self.plans.reports()), 2)
@@ -255,7 +239,7 @@ class ReportTests(unittest.TestCase):
     def test_retry_after_access_changed_still_recovers_the_receipt(self):
         body = message_body()
         self.create(body)
-        status, again = self.create(body, now=NOW + 3600 + 7200)  # chat ya cerrado
+        status, again = self.create(body, now=NOW + 3600 + 7200)
         self.assertEqual(status, 200)
         self.assertEqual(again["data"]["status"], "RECIBIDO")
 
@@ -263,7 +247,6 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.call(event("POST /reportes", None, body=plan_body()))[0], 401)
         self.assertEqual(self.call(event("POST /reportes", STRANGER, body=plan_body(), token_use="access"))[0], 401)
 
-    # CA 12 06: moderación solo con el grupo del token; nada del cuerpo concede el rol.
     def test_only_moderator_group_can_review(self):
         report_id = self.create(plan_body(), sub=STRANGER)[1]["data"]["id"]
         for groups in (None, "", "[PlanYaOperadores]", "PlanYaModeradoresFalso"):
@@ -276,7 +259,6 @@ class ReportTests(unittest.TestCase):
         for groups in ("[PlanYaModeradores]", "PlanYaModeradores", ["PlanYaModeradores", "Otro"], "[Otro PlanYaModeradores]"):
             self.assertTrue(self.reports.is_moderator({"cognito:groups": groups}), groups)
 
-    # CA 12 07: revisión y cierre auditados con versión vigente y respuesta pública.
     def test_review_and_close_flow_with_audit(self):
         report_id = self.create(plan_body(), sub=STRANGER)[1]["data"]["id"]
         step = lambda rev, st, **extra: self.moderate(report_id, {"requestId": str(uuid.uuid4()), "expectedRevision": rev,
@@ -286,15 +268,14 @@ class ReportTests(unittest.TestCase):
         status, body = step(0, "EN_REVISION", internalNote="Lo reviso hoy")
         self.assertEqual((status, body["data"]["status"], body["data"]["revision"]), (200, "EN_REVISION", 1))
         self.assertEqual(step(0, "RESUELTO", publicResponse="Revisado y resuelto.")[1]["code"], "REVISION_CONFLICT")
-        self.assertEqual(step(1, "RESUELTO")[0], 400)  # cerrar exige respuesta pública
+        self.assertEqual(step(1, "RESUELTO")[0], 400)
         self.assertEqual(step(1, "RESUELTO", publicResponse="corta")[0], 400)
         status, body = step(1, "RESUELTO", publicResponse="Revisamos el plan y contactamos al anfitrión.")
         self.assertEqual((status, body["data"]["status"], body["data"]["revision"]), (200, "RESUELTO", 2))
         history = body["data"]["history"]
         self.assertEqual([h["status"] for h in history], ["RECIBIDO", "EN_REVISION", "RESUELTO"])
         self.assertEqual(history[-1]["by"], MOD)
-        self.assertEqual(step(2, "EN_REVISION")[1]["code"], "INVALID_TRANSITION")  # sin reapertura en el MVP
-        # Lo que verá US-13: estado y respuesta pública, sin moderador, historial ni notas internas.
+        self.assertEqual(step(2, "EN_REVISION")[1]["code"], "INVALID_TRANSITION")
         public = self.reports.public_report(self.plans.reports()[0])
         self.assertEqual((public["status"], public["publicResponse"]),
                          ("RESUELTO", "Revisamos el plan y contactamos al anfitrión."))
@@ -322,15 +303,15 @@ class ReportTests(unittest.TestCase):
         status, first = listing({"status": "RECIBIDO"})
         self.assertEqual((status, len(first["data"]["items"])), (200, 20))
         created = [item["createdAt"] for item in first["data"]["items"]]
-        self.assertEqual(created, sorted(created, reverse=True))  # más reciente primero
+        self.assertEqual(created, sorted(created, reverse=True))
         cursor = first["data"]["nextKey"]
-        self.assertEqual(str(uuid.UUID(cursor)), cursor)  # opaco
+        self.assertEqual(str(uuid.UUID(cursor)), cursor)
         status, second = listing({"status": "RECIBIDO", "nextKey": cursor})
         self.assertEqual((status, len(second["data"]["items"]), second["data"]["nextKey"]), (200, 5, None))
         ids = {i["id"] for i in first["data"]["items"]} | {i["id"] for i in second["data"]["items"]}
         self.assertEqual(len(ids), 25)
-        self.assertEqual(listing({"status": "EN_REVISION", "nextKey": cursor})[0], 400)  # otro filtro
-        self.assertEqual(listing({"status": "RECIBIDO", "nextKey": cursor}, sub="otro-mod")[0], 400)  # otra cuenta
+        self.assertEqual(listing({"status": "EN_REVISION", "nextKey": cursor})[0], 400)
+        self.assertEqual(listing({"status": "RECIBIDO", "nextKey": cursor}, sub="otro-mod")[0], 400)
         self.assertEqual(listing({"status": "RECIBIDO", "nextKey": cursor}, now=NOW + 100 + 900)[1]["code"], "CURSOR_EXPIRED")
         self.assertEqual(listing({"status": "ABIERTO"})[0], 400)
         self.assertEqual(listing({"status": "EN_REVISION"})[1]["data"]["items"], [])
@@ -342,8 +323,6 @@ class ReportTests(unittest.TestCase):
 
 
 class ReportDispatchTests(unittest.TestCase):
-    """La Lambda principal envía solo las rutas de reportes al módulo reports."""
-
     def setUp(self):
         self.plans = FakePlans(plan(), plan(id=OTHER_PLAN, ownerId=STRANGER, attendeeIds=[STRANGER]))
         self.messages = FakeMessages()
@@ -366,7 +345,7 @@ class ReportDispatchTests(unittest.TestCase):
         response = self.api.lambda_handler(event("POST /reportes", STRANGER, body=plan_body()), None)
         self.assertEqual(response["statusCode"], 201)
         self.assertEqual(len(self.plans.reports()), 1)
-        self.assertFalse(self.api.is_plan_item(self.plans.reports()[0]))  # nunca aparece como plan público
+        self.assertFalse(self.api.is_plan_item(self.plans.reports()[0]))
         response = self.api.lambda_handler(event("GET /moderacion/reportes", STRANGER), None)
         self.assertEqual(response["statusCode"], 403)
 

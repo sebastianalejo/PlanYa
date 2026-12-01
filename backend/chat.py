@@ -1,28 +1,3 @@
-"""US-08 — Chat temporal de un plan.
-
-Módulo separado de lambda_function.py para no editar la Lambda de planes a la vez
-que el resto del equipo. lambda_function.lambda_handler sigue siendo la entrada y
-solo despacha estas rutas hacia handle().
-
-Rutas (API Gateway HTTP API, payload 2.0, TODAS con el autorizador JWT PlanYaAcceso):
-- GET  /planes/{id}/mensajes             página más reciente (30 mensajes)
-- GET  /planes/{id}/mensajes?nextKey=C   mensajes ANTERIORES al cursor C
-- GET  /planes/{id}/mensajes?after=C     mensajes NUEVOS posteriores al cursor C
-- POST /planes/{id}/mensajes             cuerpo {"text": "...", "clientMessageId": "UUID"}
-- GET  /conversaciones                  chats autorizados aún abiertos, con nextKey opaco
-
-Tabla DynamoDB (variable MESSAGES_TABLE, predeterminada PlanYaMensajes):
-- Clave de partición planId (String) y clave de ordenación sk (String).
-- Mensaje:   sk = "msg#<milisegundos 13 dígitos>#<uuid>"  → orden estable por hora del servidor.
-- Reintento: sk = "req#<uuid5(usuario, clientMessageId)>" → evita guardar dos veces el mismo envío.
-- TTL: atributo expiresAt (Number, segundos Unix) = cierre del chat. El TTL solo LIMPIA
-  y es asíncrono; el bloqueo de lectura y escritura lo hace este código con la hora del servidor.
-
-Decisión del equipo (docs/equipo/US-08-CHAT.md): el final del encuentro es expiresAt del
-plan y el chat cierra en chatExpiresAt = expiresAt + 7200. Un plan cancelado se bloquea
-de inmediato. Un plan sin horario no recibe una caducidad inventada.
-"""
-
 import base64
 import json
 import re
@@ -41,8 +16,6 @@ _CURSOR = re.compile(r"\d{13}#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 
 
 class ChatDenied(Exception):
-    """El servidor rechaza el acceso al chat (404, 403 o 410)."""
-
     def __init__(self, status, code, message):
         super().__init__(message)
         self.status = status
@@ -104,7 +77,6 @@ def _cursor(value, name):
 
 
 def clean_text(value):
-    """Texto de 1 a 1000 caracteres tras recortar; admite saltos de línea."""
     if not isinstance(value, str):
         raise ValueError("Escribe un mensaje")
     text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -112,23 +84,16 @@ def clean_text(value):
         raise ValueError("Escribe un mensaje")
     if len(text) > MAX_TEXT:
         raise ValueError(f"El mensaje admite hasta {MAX_TEXT} caracteres")
-    # Controles invisibles y mitades sueltas de emoji (DynamoDB no puede guardarlas en UTF-8).
     if any((ord(c) < 32 and c not in "\n\t") or 127 <= ord(c) < 160 or 0xD800 <= ord(c) <= 0xDFFF for c in text):
         raise ValueError("El mensaje contiene caracteres no permitidos")
     return text
 
 
 def chat_access(plans, plan_id, user, now_seconds):
-    """Comprueba en el servidor membresía, cancelación y horario en CADA lectura y escritura.
-
-    Lee el registro del plan directamente (no el GET público, que oculta planes vencidos),
-    así un participante conserva el acceso durante las dos horas posteriores al encuentro.
-    """
     plan = plans.get_item(Key={"id": plan_id}, ConsistentRead=True).get("Item")
     if not plan or plan.get("entityType") not in (None, "PLAN"):
         raise ChatDenied(404, "PLAN_NOT_FOUND", "El plan no existe")
     members = plan.get("attendeeIds") or []
-    # Primero la membresía: a una persona ajena no se le revela el estado del plan.
     if user != plan.get("ownerId") and user not in members:
         raise ChatDenied(403, "NOT_MEMBER", "Solo el anfitrion y los participantes confirmados pueden usar este chat")
     if plan.get("status") == "CANCELLED":
@@ -220,7 +185,6 @@ def public_message(item, viewer):
         "cursor": item["sk"][len("msg#"):],
         "expiresAt": int(item["expiresAt"]),
     }
-    # El identificador de reintento solo le sirve a quien envió el mensaje.
     if item["senderId"] == viewer and item.get("clientMessageId"):
         result["clientMessageId"] = item["clientMessageId"]
     return result
@@ -261,7 +225,6 @@ def list_messages(plans, messages, plan_id, user, query, now_ms):
             "planTitle": plan.get("title"),
             "isHost": plan.get("ownerId") == user,
             "hostId": plan.get("ownerId"),
-            # Actualización manual: la app no debe presentarlo como tiempo real.
             "realtime": False,
         },
     }
@@ -281,7 +244,6 @@ def send_message(plans, messages, plan_id, user, claims, body, now_ms):
         "sk": f"msg#{now_ms:013d}#{message_id}",
         "entityType": "MESSAGE",
         "id": message_id,
-        # Autor y hora salen del token verificado y del reloj del servidor, nunca del cuerpo.
         "senderId": user,
         "senderName": _sender_name(plans, plan, user, claims),
         "text": text,
@@ -302,14 +264,12 @@ def send_message(plans, messages, plan_id, user, claims, body, now_ms):
     except Exception as error:
         if not _conditional_failed(error):
             raise
-        # Reintento de un envío que ya llegó: devolver el mismo mensaje, sin duplicarlo.
         existing = messages.get_item(Key={"planId": plan_id, "sk": request["sk"]}, ConsistentRead=True).get("Item")
         if not existing or existing.get("senderId") != user or not isinstance(existing.get("message"), dict):
             return _error(409, "No se pudo confirmar el envio. Actualiza el chat", "RETRY_CONFLICT")
         previous = existing["message"]
         if previous.get("text") != text:
             return _error(409, "Ese identificador ya se uso con otro mensaje", "RETRY_CONFLICT")
-        # Si la primera ejecución se interrumpió entre las dos escrituras, se completa aquí.
         messages.put_item(Item=previous)
         return _response(200, {"success": True, "data": public_message(previous, user), "duplicate": True})
     messages.put_item(Item=item)
@@ -317,7 +277,6 @@ def send_message(plans, messages, plan_id, user, claims, body, now_ms):
 
 
 def handle(event, plans, messages, now_ms=None):
-    """Punto de entrada de las rutas de chat. now_ms se inyecta en las pruebas."""
     now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
     claims = event.get("requestContext", {}).get("authorizer", {}).get("jwt", {}).get("claims", {})
     user = claims.get("sub")

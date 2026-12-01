@@ -545,7 +545,6 @@ fun AppNavigation(viewModel: HomeViewModel, account: AccountViewModel) {
                         catch (_: android.content.ActivityNotFoundException) { message("No hay una aplicación para compartir.") }
                     })
             }
-            // US-08: chat temporal del plan. Requiere sesión; el servidor valida la membresía.
             composable("chat/{planId}", arguments = listOf(navArgument("planId") { type = NavType.StringType })) { entry ->
                 val id = entry.arguments?.getString("planId")
                 val session = auth.session
@@ -571,8 +570,6 @@ fun AppNavigation(viewModel: HomeViewModel, account: AccountViewModel) {
                         })
                 }
             }
-            // US-12: «Reportar un problema». Una sola pantalla para Detalle (plan) y Chat (mensaje).
-            // El contexto llega por la navegación y el servidor lo vuelve a validar al enviar.
             composable("reportar/{planId}?titulo={titulo}&mensaje={mensaje}&autor={autor}",
                 arguments = listOf(navArgument("planId") { type = NavType.StringType }) +
                     listOf("titulo", "mensaje", "autor").map { name ->
@@ -591,7 +588,6 @@ fun AppNavigation(viewModel: HomeViewModel, account: AccountViewModel) {
                 } else if (session == null) {
                     LaunchedEffect(Unit) { access(reportRoute(target)) }
                 } else {
-                    // Sin loginEvent en la clave: si la sesión vence, el borrador se conserva al volver a ingresar.
                     val report: ReportProblemViewModel = viewModel(entry,
                         key = "report-${target.planId}-${target.messageId}-${session.userId}",
                         factory = ReportProblemViewModel.Factory(target,
@@ -619,7 +615,6 @@ fun AppNavigation(viewModel: HomeViewModel, account: AccountViewModel) {
         text = { Text(actionError!!) }, confirmButton = { TextButton(onClick = { actionError = null }) { Text("Entendido") } })
 }
 
-/** US-12: ruta de «Reportar un problema». Los valores van codificados (el id del mensaje lleva '#'). */
 private fun reportRoute(target: ReportTarget): String = buildString {
     append("reportar/").append(Uri.encode(target.planId))
     append("?titulo=").append(Uri.encode(target.planTitle.orEmpty()))

@@ -171,8 +171,6 @@ fun PlanDetailScreen(
                             if (joined && !owner) Text("Tu inscripción está confirmada.", color = Indigo, style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    // US-08: chat temporal solo para anfitrión e inscritos, hasta 2 h después del plan.
-                    // El servidor vuelve a comprobar la membresía y el horario en cada lectura y envío.
                     if ((owner || joined) && plan.expiresAt?.let { nowSeconds < it + CHAT_WINDOW_SECONDS } == true) {
                         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(20.dp),
                             border = BorderStroke(1.dp, OutlineSoft)) {
@@ -219,7 +217,6 @@ fun PlanDetailScreen(
                             }
                         }
                     }
-                    // US-12: reportar un plan ajeno. No cancela el plan ni avisa al anfitrión; el servidor revalida el acceso.
                     if (!owner) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                         TextButton(onClick = onReport, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Outlined.Flag, null, Modifier.size(18.dp), tint = TextMuted)

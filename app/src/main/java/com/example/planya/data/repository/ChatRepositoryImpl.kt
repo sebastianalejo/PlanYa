@@ -15,13 +15,8 @@ import retrofit2.HttpException
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
-/** Sin conexión o sin respuesta: no se sabe si el servidor recibió la operación. */
 class ChatNetworkException(message: String) : IllegalStateException(message)
 
-/**
- * Convierte una respuesta de error de PlanYaApi en una excepción con mensaje claro.
- * Sin "code" en un 404, la ruta probablemente no está desplegada en API Gateway.
- */
 fun chatFailure(status: Int, body: String?): Exception {
     val json = runCatching { Gson().fromJson(body, JsonObject::class.java) }.getOrNull()
     val server = runCatching { json?.get("error")?.asString }.getOrNull()
@@ -51,10 +46,6 @@ fun chatFailure(status: Int, body: String?): Exception {
     }
 }
 
-/**
- * @param token devuelve el ID token de la sesión actual; debe fallar si cambió el usuario.
- * @param userId cuenta dueña de esta pantalla: un mensaje propio confirmado debe ser suyo.
- */
 class ChatRepositoryImpl(
     private val api: ChatApi,
     private val userId: String,

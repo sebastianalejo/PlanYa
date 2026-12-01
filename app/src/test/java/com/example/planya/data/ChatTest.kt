@@ -66,7 +66,6 @@ class ChatTest {
         assertEquals(ChatBlockReason.CHAT_CLOSED, (chatFailure(410, """{"code":"CHAT_CLOSED"}""") as ChatBlockedException).reason)
         assertEquals(ChatBlockReason.PLAN_CANCELLED, (chatFailure(410, """{"code":"PLAN_CANCELLED"}""") as ChatBlockedException).reason)
         assertEquals(ChatBlockReason.PLAN_NOT_FOUND, (chatFailure(404, """{"code":"PLAN_NOT_FOUND"}""") as ChatBlockedException).reason)
-        // 404 de API Gateway sin código: la ruta no está desplegada, no "el plan no existe".
         val undeployed = chatFailure(404, """{"message":"Not Found"}""")
         assertFalse(undeployed is ChatBlockedException)
         assertTrue(undeployed.message!!.contains("rutas"))
@@ -149,7 +148,7 @@ class ChatTest {
         val page = GetChatMessagesUseCase(repository).newer(plan, "inicio", maxPages = 3)
         assertEquals(3, calls.size)
         assertEquals(listOf("m1", "m2", "m3"), page.messages.map { it.id })
-        assertNotNull(page.newerKey) // quedan más: la próxima actualización continúa desde aquí
+        assertNotNull(page.newerKey)
     }
 
     @Test fun `remaining time label`() {

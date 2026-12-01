@@ -1,24 +1,3 @@
-"""US-12 — Reportar un problema (plan o mensaje del chat) y soporte de moderación.
-
-Módulo separado: lambda_function.lambda_handler solo despacha estas rutas.
-
-Rutas (API Gateway HTTP API, payload 2.0, todas con el autorizador JWT):
-- POST  /reportes                    cuenta autenticada con acceso al contenido reportado
-- GET   /moderacion/reportes         solo grupo PlanYaModeradores  (?status=RECIBIDO&nextKey=...)
-- PATCH /moderacion/reportes/{id}    solo grupo PlanYaModeradores
-
-Persistencia en PlanYaPlanes (sin tabla nueva), entityType REPORT, id "reporte#<uuid>":
-reporterId (del token), targetType, planId, messageId («<ms 13 dígitos>#<uuid>», el cursor del chat),
-reason, description, planTitle (referencia mínima), status, revision, createdAt, updatedAt,
-reportSortKey («<createdAt 10 dígitos>#<uuid>»), requestId, payloadHash, history.
-Sigue el contrato acordado con US-13 (docs/equipo/CONTRATO-REPORTES.md). Esta historia usa el índice
-GSI_ReportsByStatus (status + reportSortKey) para la cola de moderación.
-
-Reglas: el autor y el estado los fija el servidor; un reintento con el mismo requestId y el mismo
-contenido devuelve el mismo reporte; con otro contenido responde 409. Reportar no cancela el plan,
-no borra mensajes, no bloquea cuentas y no copia el texto del chat (respeta su TTL).
-"""
-
 import base64
 import hashlib
 import json
@@ -87,7 +66,6 @@ def _uuid(value, message):
 
 
 def clean_text(value, field, minimum=MIN_TEXT, maximum=MAX_TEXT):
-    """Texto de minimum a maximum caracteres tras quitar espacios extremos; admite saltos de línea."""
     if not isinstance(value, str):
         raise ValueError(f"Escribe {field}")
     text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -99,7 +77,6 @@ def clean_text(value, field, minimum=MIN_TEXT, maximum=MAX_TEXT):
 
 
 def groups(claims):
-    """Grupos de Cognito del token. HTTP API puede entregarlos como lista o como "[a b]"."""
     raw = claims.get("cognito:groups")
     if isinstance(raw, (list, tuple)):
         return {str(item) for item in raw}
@@ -134,7 +111,6 @@ def report_key(report_id):
 
 
 def public_report(item):
-    """Lo que ve quien reportó: sin payloadHash, sin moderador, sin notas internas ni persona reportada."""
     result = {
         "id": item["id"][len("reporte#"):],
         "status": item["status"],
@@ -166,7 +142,6 @@ def moderator_report(item):
 
 
 def _validate_target(table, messages, user, body, now):
-    """Comprueba en el servidor que quien reporta puede ver el plan o el mensaje. Devuelve campos a guardar."""
     target_type = body.get("targetType")
     if target_type not in ("PLAN", "MESSAGE"):
         raise ValueError("Indica si reportas un plan o un mensaje")
@@ -185,8 +160,6 @@ def _validate_target(table, messages, user, body, now):
             raise ReportError(404, "PLAN_NOT_FOUND", "El plan no existe o ya no está disponible")
         return {"targetType": "PLAN", "planId": plan_id, "planTitle": title,
                 "reportedUserId": plan.get("ownerId")}
-    # Mensaje: mismas reglas que el chat (miembro, chat abierto, mensaje de este plan y ajeno).
-    # Contrato con US-13: messageId es el cursor del chat «<ms 13 dígitos>#<uuid>» (sin el prefijo msg#).
     cursor = body.get("messageId")
     match = _MESSAGE_CURSOR.fullmatch(cursor) if isinstance(cursor, str) else None
     if not match:
@@ -200,11 +173,9 @@ def _validate_target(table, messages, user, body, now):
     message = messages.get_item(Key={"planId": plan_id, "sk": "msg#" + cursor}, ConsistentRead=True).get("Item")
     if not message or message.get("entityType") != "MESSAGE" or message.get("id") != message_id \
             or message.get("kind") == "SYSTEM":
-        # No se revela si el mensaje existe en otro plan.
         raise ReportError(404, "MESSAGE_NOT_FOUND", "El mensaje no existe o ya no está disponible")
     if message.get("senderId") == user:
         raise ValueError("No puedes reportar tu propio mensaje")
-    # Solo la referencia: el texto del chat no se copia para no saltarse su vencimiento.
     return {"targetType": "MESSAGE", "planId": plan_id, "planTitle": title, "messageId": cursor,
             "reportedUserId": message.get("senderId")}
 
@@ -216,7 +187,6 @@ def create_report(table, messages, claims, body, now):
     if reason not in REASONS:
         raise ValueError("Elige un motivo")
     description = clean_text(body.get("description"), "la descripción")
-    # El contenido de la solicitud define el intento; reporterId, status o revision del cuerpo se ignoran.
     payload = {"targetType": body.get("targetType"), "planId": body.get("planId"),
                "messageId": body.get("messageId"), "reason": reason, "description": description}
     payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -231,7 +201,6 @@ def create_report(table, messages, claims, body, now):
             raise ReportError(409, "REQUEST_CONFLICT", "Ese intento ya se usó con otro contenido. Vuelve a enviar")
         return _response(200, {"success": True, "data": public_report(existing), "duplicate": True})
 
-    # Reintento de un envío que ya se guardó: se devuelve el mismo recibo aunque luego cambie el acceso.
     repeated = previous()
     if repeated:
         return repeated
@@ -248,7 +217,7 @@ def create_report(table, messages, claims, body, now):
     except Exception as error:
         if not _conditional_failed(error):
             raise
-        repeated = previous()  # dos envíos simultáneos del mismo intento
+        repeated = previous()
         if repeated:
             return repeated
         raise
@@ -270,7 +239,6 @@ def list_for_moderation(table, messages, claims, query, now):
     if raw_cursor is not None:
         cursor = _uuid(raw_cursor, "Continuación no valida")
         saved = messages.get_item(Key=_cursor_key(cursor), ConsistentRead=True).get("Item")
-        # Cursores opacos, ligados a la cuenta, al filtro y con vencimiento.
         if not saved or saved.get("entityType") != "MODERATION_CURSOR" or saved.get("userId") != claims["sub"] \
                 or saved.get("status") != status:
             raise ValueError("Continuación no valida")
@@ -307,7 +275,7 @@ def update_report(table, claims, report_id, body, now):
     if not current or current.get("entityType") != "REPORT":
         raise ReportError(404, "REPORT_NOT_FOUND", "El reporte no existe")
     if current.get("lastRequestId") == request_id:
-        if current.get("status") == target:  # reintento de un cambio ya aplicado: mismo recibo
+        if current.get("status") == target:
             return _response(200, {"success": True, "data": moderator_report(current), "duplicate": True})
         raise ReportError(409, "REQUEST_CONFLICT", "Ese intento ya se usó con otro cambio")
     if int(current["revision"]) != expected:
@@ -325,7 +293,6 @@ def update_report(table, claims, report_id, body, now):
         updated["internalNotes"] = list(current.get("internalNotes") or []) + [
             {"text": clean_text(note, "la nota interna", 1, MAX_TEXT), "at": now, "by": claims["sub"]}]
     updated.update({"status": target, "revision": expected + 1, "updatedAt": now, "lastRequestId": request_id,
-                    # Auditoría: quién, cuándo y de qué estado a cuál (no se muestra a quien reportó).
                     "history": list(current.get("history") or []) + [
                         {"status": target, "from": current["status"], "at": now, "by": claims["sub"],
                          "requestId": request_id}],
@@ -343,7 +310,6 @@ def update_report(table, claims, report_id, body, now):
 
 
 def handle(table, messages, event, now):
-    """Punto de entrada de las rutas de reportes. now en segundos UTC (se inyecta en pruebas)."""
     claims = event.get("requestContext", {}).get("authorizer", {}).get("jwt", {}).get("claims", {})
     if not claims.get("sub") or claims.get("token_use") != "id":
         return _error(401, "Inicia sesión para continuar", "UNAUTHORIZED")
@@ -353,7 +319,6 @@ def handle(table, messages, event, now):
     try:
         if route == "POST /reportes":
             return create_report(table, messages, claims, _read_body(event), now)
-        # Moderación: el rol sale del grupo de Cognito en el token, nunca del cuerpo ni del perfil.
         if not is_moderator(claims):
             return _error(403, "Solo el equipo de moderación puede revisar reportes", "NOT_MODERATOR")
         if route == "GET /moderacion/reportes":

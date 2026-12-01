@@ -5,7 +5,6 @@ import com.example.planya.data.remote.dto.ChatPageDto
 import com.example.planya.domain.model.ChatMessage
 import com.example.planya.domain.model.ChatPage
 
-/** Devuelve null si al mensaje le falta un dato obligatorio; no se rellenan datos inventados. */
 fun ChatMessageDto.toDomain(): ChatMessage? {
     return ChatMessage(
         id = id ?: return null,

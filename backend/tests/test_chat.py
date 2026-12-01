@@ -1,9 +1,3 @@
-"""Pruebas del chat temporal (US-08) sin credenciales ni llamadas a AWS.
-
-Usan tablas en memoria que imitan GetItem, PutItem condicional y Query de DynamoDB.
-El reloj se inyecta (now_ms); no se cambia la hora del equipo.
-"""
-
 import copy
 import importlib.util
 import json
@@ -34,8 +28,6 @@ class ConditionalCheckFailed(Exception):
 
 
 class FakePlans:
-    """Tabla PlanYaPlanes: clave id."""
-
     def __init__(self, *items):
         self.items = {item["id"]: copy.deepcopy(item) for item in items}
         self.name = "PlanYaPlanes"
@@ -68,8 +60,6 @@ class FakePlans:
 
 
 class FakeMessages:
-    """Tabla PlanYaMensajes: clave planId + sk."""
-
     def __init__(self):
         self.items = {}
         self.fail_after_request = False
@@ -113,7 +103,7 @@ class FakeMessages:
 
 PLAN = str(uuid.uuid4())
 HOST, GUEST, OTHER, STRANGER = "host-sub", "guest-sub", "other-sub", "stranger-sub"
-NOW = 1_800_000_000  # segundos; el plan vence una hora después
+NOW = 1_800_000_000
 NOW_MS = NOW * 1000
 
 
@@ -160,13 +150,12 @@ class ChatTests(unittest.TestCase):
     def read(self, sub=GUEST, query=None, now_ms=NOW_MS):
         return self.call(request("GET /planes/{id}/mensajes", sub, query=query), now_ms)
 
-    # Criterio 1 y 3: participante confirmado consulta y envía con identidad y hora del servidor.
     def test_participant_sends_with_server_identity_and_time(self):
         status, body = self.send("  Hola grupo  ", extra={"senderId": HOST, "senderName": "Falso", "createdAt": 1})
         self.assertEqual(status, 201)
         message = body["data"]
         self.assertEqual(message["senderId"], GUEST)
-        self.assertEqual(message["senderName"], "Gabriel R.")  # nombre guardado en Perfil
+        self.assertEqual(message["senderName"], "Gabriel R.")
         self.assertEqual(message["text"], "Hola grupo")
         self.assertEqual(message["createdAt"], NOW_MS)
         self.assertEqual(message["expiresAt"], NOW + 3600 + 7200)
@@ -185,7 +174,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(page["data"]["isHost"])
 
-    # Criterio 2: ajeno o sin sesión válida recibe 401/403 aunque llame directo a la API.
     def test_stranger_and_missing_token_are_rejected_without_writing(self):
         self.assertEqual(self.send(sub=STRANGER)[0], 403)
         self.assertEqual(self.read(sub=STRANGER)[0], 403)
@@ -199,7 +187,6 @@ class ChatTests(unittest.TestCase):
         status, body = self.read(sub=STRANGER)
         self.assertEqual((status, body["code"]), (403, "NOT_MEMBER"))
 
-    # Criterio 4 del documento: texto vacío o demasiado largo no se envía.
     def test_text_validation(self):
         for text in ("", "   \n  ", None, 5, "x" * 1001, "hola\x00", "hola\x1b[31m", "emoji roto \ud83d"):
             status, body = self.send(text)
@@ -216,7 +203,6 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(status, 400, value)
         self.assertEqual(self.messages.items, {})
 
-    # Criterio 4 de la historia: un reintento con la misma clave no se guarda dos veces.
     def test_retry_with_same_client_message_id_is_not_duplicated(self):
         client_id = str(uuid.uuid4())
         first_status, first = self.send("Voy llegando", client_id=client_id)
@@ -224,7 +210,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual((first_status, retry_status), (201, 200))
         self.assertTrue(retry["duplicate"])
         self.assertEqual(retry["data"]["id"], first["data"]["id"])
-        self.assertEqual(retry["data"]["createdAt"], NOW_MS)  # conserva la hora original
+        self.assertEqual(retry["data"]["createdAt"], NOW_MS)
         self.assertEqual(len(self.messages.stored_messages()), 1)
 
     def test_same_client_id_with_different_text_is_a_conflict(self):
@@ -251,7 +237,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.send("Yo", sub=OTHER, client_id=client_id)[0], 201)
         self.assertEqual(len(self.messages.stored_messages()), 2)
 
-    # Criterio 6 del documento: paginación sin duplicados y con orden estable.
     def test_history_pages_are_stable_and_do_not_overlap(self):
         for index in range(70):
             self.send(f"m{index:02d}", sub=[GUEST, OTHER, HOST][index % 3], now_ms=NOW_MS + index * 1000)
@@ -262,7 +247,7 @@ class ChatTests(unittest.TestCase):
             status, page = self.read(query=query, now_ms=NOW_MS + 100_000)
             self.assertEqual(status, 200)
             texts = [m["text"] for m in page["data"]["items"]]
-            self.assertEqual(texts, sorted(texts))  # cada página llega de antigua a reciente
+            self.assertEqual(texts, sorted(texts))
             seen = texts + seen
             pages += 1
             if not page["data"]["nextKey"]:
@@ -302,7 +287,6 @@ class ChatTests(unittest.TestCase):
         status, body = self.call(request("GET /planes/{id}/mensajes", plan_id=str(uuid.uuid4())))
         self.assertEqual((status, body["code"]), (404, "PLAN_NOT_FOUND"))
 
-    # Criterio 5: después de salir del plan, el servidor deniega lectura y escritura.
     def test_leaving_the_plan_revokes_read_and_write(self):
         self.send("Antes de salir")
         self.plans.items[PLAN]["attendeeIds"] = [HOST, OTHER]
@@ -311,7 +295,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.send("Despues")[0], 403)
         self.assertEqual(len(self.messages.stored_messages()), 1)
 
-    # Criterio 9 del documento: plan terminado normalmente, chat aún abierto.
     def test_finished_plan_keeps_chat_open_until_two_hours_later(self):
         after_plan = (NOW + 3600 + 60) * 1000
         self.assertEqual(self.send("Gracias a todos", now_ms=after_plan)[0], 201)
@@ -319,7 +302,6 @@ class ChatTests(unittest.TestCase):
         last_second = (NOW + 3600 + 7200 - 1) * 1000
         self.assertEqual(self.read(now_ms=last_second)[0], 200)
 
-    # Criterio 6 de la historia: al cumplirse el plazo se bloquea aunque los mensajes sigan guardados.
     def test_closed_chat_blocks_read_and_write_even_if_records_remain(self):
         self.send("Mensaje que espera limpieza")
         closed = (NOW + 3600 + 7200) * 1000
@@ -327,12 +309,10 @@ class ChatTests(unittest.TestCase):
         self.assertEqual((status, body["code"]), (410, "CHAT_CLOSED"))
         self.assertNotIn("Mensaje que espera limpieza", json.dumps(body))
         self.assertEqual(self.send("Tarde", now_ms=closed)[0], 410)
-        self.assertEqual(len(self.messages.stored_messages()), 1)  # el TTL limpia después
+        self.assertEqual(len(self.messages.stored_messages()), 1)
 
-    # Criterio 7: plan cancelado deja de permitir operaciones de inmediato.
     def test_cancelled_plan_blocks_chat_immediately_without_new_window(self):
         self.send("Antes de cancelar")
-        # DELETE /planes/{id} marca CANCELLED y pone expiresAt = ahora; no se abre otra ventana.
         self.plans.items[PLAN].update(status="CANCELLED", expiresAt=Decimal(NOW + 10))
         for status, body in (self.read(now_ms=NOW_MS + 20_000), self.send("Despues", now_ms=NOW_MS + 20_000)):
             self.assertEqual((status, body["code"]), (410, "PLAN_CANCELLED"))
@@ -343,7 +323,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual((status, body["code"]), (410, "NO_SCHEDULE"))
         self.assertEqual(self.send()[0], 410)
 
-    # Criterio 11 del documento: dos participantes ven lo mismo y nadie cambia el autor.
     def test_two_participants_see_same_messages_authors_and_order(self):
         self.send("Hola", sub=GUEST, now_ms=NOW_MS)
         self.send("Hola, ya voy", sub=OTHER, now_ms=NOW_MS + 500)
@@ -368,7 +347,7 @@ class ChatTests(unittest.TestCase):
 
     def test_requests_are_never_listed_as_messages(self):
         self.send("Uno")
-        self.assertEqual(len(self.messages.items), 2)  # mensaje + marca de reintento
+        self.assertEqual(len(self.messages.items), 2)
         self.assertEqual(len(self.read()[1]["data"]["items"]), 1)
 
     def test_non_plan_entities_cannot_be_used_as_chat_plans(self):
@@ -381,8 +360,6 @@ class ChatTests(unittest.TestCase):
 
 
 class ChatDispatchTests(unittest.TestCase):
-    """La Lambda principal envía solo las rutas de mensajes al módulo de chat."""
-
     def setUp(self):
         self.plans = FakePlans(plan())
         self.messages = FakeMessages()

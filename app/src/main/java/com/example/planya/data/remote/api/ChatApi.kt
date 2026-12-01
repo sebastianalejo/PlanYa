@@ -11,7 +11,6 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
-/** Rutas protegidas con el autorizador JWT de Cognito (ver backend/chat.py). */
 interface ChatApi {
     @GET("conversaciones")
     suspend fun conversations(@Header("Authorization") token: String, @Query("nextKey") nextKey: String?): ConversationsResponseDto

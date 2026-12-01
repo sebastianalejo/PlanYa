@@ -1,6 +1,5 @@
 package com.example.planya.data.remote.dto
 
-// Los nombres corresponden al JSON de backend/chat.py.
 data class ChatMessageDto(
     val id: String? = null,
     val planId: String? = null,
